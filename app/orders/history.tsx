@@ -29,7 +29,7 @@ export default function OrderHistoryScreen() {
 
   useEffect(() => {
     if (!userId) {
-      Alert.alert("You are not logged in");
+      Alert.alert("Error", "You are not logged in");
       setLoading(false);
       return;
     }
@@ -39,91 +39,106 @@ export default function OrderHistoryScreen() {
       historyRef,
       (snap) => {
         const list: Order[] = [];
+
         snap.forEach((child) => {
-          const v: any = child.val();
-          if (!v) return;
-          list.push({
+          const data = child.val();
+          if (!data) return;
+
+          const order: Order = {
             id: child.key || "",
-            items: v.items || [],
-            total: v.total ?? 0,
-            tax: v.tax ?? 0,
-            deliveryFee: v.deliveryFee ?? 0,
-            status: v.status ?? "",
-            userId: v.userId ?? userId,
-            userName: v.userName ?? null,
-            address: v.address ?? "",
-            paymentMethod: v.paymentMethod ?? "",
-            bankPaymentInfo: v.bankPaymentInfo ?? null,
-          });
+            items: data.items || [],
+            total: data.total ?? 0,
+            tax: data.tax ?? 0,
+            deliveryFee: data.deliveryFee ?? 0,
+            status: data.status ?? "Wait Confirmed",
+            userId: data.userId ?? userId,
+            userName: data.userName ?? null,
+            address: data.address ?? "",
+            paymentMethod: data.paymentMethod ?? "Cash on Delivery",
+            bankPaymentInfo: data.bankPaymentInfo ?? null,
+            timestamp: data.timestamp ?? Date.now(), // BẮT BUỘC: thêm timestamp
+            createdAt: data.createdAt,
+            updatedAt: data.updatedAt,
+          };
+
+          list.push(order);
         });
+
+        // Sắp xếp theo thời gian: mới nhất lên đầu
+        list.sort((a, b) => (b.timestamp ?? 0) - (a.timestamp ?? 0));
+
         setOrders(list);
         setLoading(false);
       },
-      () => {
-        Alert.alert("Error loading order history");
+      (error) => {
+        console.error("Firebase error:", error);
+        Alert.alert("Error", "Failed to load order history");
         setLoading(false);
-      },
+      }
     );
 
     return () => unsub();
   }, [userId]);
 
-  const paymentStatus = "Paid"; // history luôn coi là đã thanh toán
+  // Format timestamp thành ngày giờ đẹp
+  const formatDate = (timestamp: number) => {
+    const date = new Date(timestamp);
+    return date.toLocaleDateString("vi-VN") + " " + date.toLocaleTimeString("vi-VN", {
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  };
 
   return (
     <View style={styles.root}>
       <View style={styles.header}>
         <TouchableOpacity onPress={() => router.back()}>
-          <Ionicons name="arrow-back" size={24} />
+          <Ionicons name="arrow-back" size={28} color="#000" />
         </TouchableOpacity>
         <Text style={styles.headerTitle}>Order History</Text>
-        <View style={{ width: 24 }} />
+        <View style={{ width: 28 }} />
       </View>
 
       {loading ? (
         <View style={styles.center}>
-          <ActivityIndicator size="large" />
+          <ActivityIndicator size="large" color="#ff6b6b" />
         </View>
       ) : orders.length === 0 ? (
         <View style={styles.center}>
-          <Text>No orders in history.</Text>
+          <Text style={styles.emptyText}>No orders in history yet.</Text>
         </View>
       ) : (
         <FlatList
           data={orders}
-          keyExtractor={(o) => o.id}
-          contentContainerStyle={{ paddingVertical: 8 }}
+          keyExtractor={(item) => item.id}
+          contentContainerStyle={{ paddingBottom: 20 }}
           renderItem={({ item }) => (
             <TouchableOpacity
               style={styles.card}
               onPress={() => setSelectedOrder(item)}
+              activeOpacity={0.8}
             >
               <View style={styles.cardRow}>
-                {item.items[0] ? (
+                {item.items[0]?.imagePath ? (
                   <Image
                     source={{ uri: item.items[0].imagePath }}
                     style={styles.cardImage}
+                    resizeMode="cover"
                   />
                 ) : (
-                  <View
-                    style={[
-                      styles.cardImage,
-                      { backgroundColor: "#ddd" },
-                    ]}
-                  />
+                  <View style={[styles.cardImage, styles.placeholderImage]} />
                 )}
-                <View style={{ flex: 1, marginLeft: 8 }}>
+
+                <View style={styles.cardInfo}>
                   <Text style={styles.cardTitle}>
-                    {item.items.length} items • #{item.id}
+                    {item.items.length} item{item.items.length > 1 ? "s" : ""} • #{item.id.slice(-6)}
                   </Text>
-                  <Text style={styles.cardText}>
-                    Estimated Arrival: Delivered
+                  <Text style={styles.cardDate}>
+                    Ordered on: {formatDate(item.timestamp)}
                   </Text>
-                  <Text style={styles.cardText}>
-                    Status: {item.status}
-                  </Text>
-                  <Text style={styles.cardText}>
-                    Payment: {paymentStatus}
+                  <Text style={styles.cardStatus}>Status: {item.status}</Text>
+                  <Text style={styles.cardTotal}>
+                    Total: ${(item.total + item.tax + item.deliveryFee).toFixed(2)}
                   </Text>
                 </View>
               </View>
@@ -135,65 +150,72 @@ export default function OrderHistoryScreen() {
       <HistoryDetailModal
         order={selectedOrder}
         onClose={() => setSelectedOrder(null)}
+        formatDate={formatDate}
       />
     </View>
   );
 }
 
+// Modal chi tiết đơn hàng
 function HistoryDetailModal({
   order,
   onClose,
+  formatDate,
 }: {
   order: Order | null;
   onClose: () => void;
+  formatDate: (ts: number) => string;
 }) {
   if (!order) return null;
 
-  const total =
-    (order.total || 0) +
-    (order.tax || 0) +
-    (order.deliveryFee || 0);
+  const total = order.total + order.tax + order.deliveryFee;
 
   return (
-    <Modal
-      visible={!!order}
-      transparent
-      animationType="fade"
-      onRequestClose={onClose}
-    >
+    <Modal visible={!!order} transparent animationType="slide" onRequestClose={onClose}>
       <View style={styles.modalOverlay}>
         <View style={styles.modalBox}>
           <View style={styles.modalHeader}>
-            <Text style={styles.modalTitle}>
-              Order Details #{order.id}
-            </Text>
+            <Text style={styles.modalTitle}>Order #{order.id.slice(-6)}</Text>
             <TouchableOpacity onPress={onClose}>
-              <Ionicons name="close" size={22} />
+              <Ionicons name="close" size={26} color="#333" />
             </TouchableOpacity>
           </View>
 
-          <ScrollView style={{ maxHeight: 450 }}>
-            <Text style={styles.modalSectionTitle}>
-              Order Information
-            </Text>
-            <Text>Address: {order.address}</Text>
-            <Text>Payment Method: {order.paymentMethod}</Text>
-            <Text>Payment Status: Paid</Text>
-            <Text>Subtotal: ${order.total.toFixed(2)}</Text>
-            <Text>Tax: ${order.tax.toFixed(2)}</Text>
-            <Text>Delivery Fee: ${order.deliveryFee.toFixed(2)}</Text>
-            <Text>Total: ${total.toFixed(2)}</Text>
+          <ScrollView showsVerticalScrollIndicator={false}>
+            <Text style={styles.sectionTitle}>Order Information</Text>
+            <Text style={styles.infoText}>Date: {formatDate(order.timestamp)}</Text>
+            <Text style={styles.infoText}>Address: {order.address}</Text>
+            <Text style={styles.infoText}>Payment Method: {order.paymentMethod}</Text>
+            <Text style={styles.infoText}>Payment Status: Paid</Text>
 
-            <View style={{ height: 16 }} />
+            <View style={styles.priceRow}>
+              <Text>Subtotal</Text>
+              <Text>${order.total.toFixed(2)}</Text>
+            </View>
+            <View style={styles.priceRow}>
+              <Text>Tax</Text>
+              <Text>${order.tax.toFixed(2)}</Text>
+            </View>
+            <View style={styles.priceRow}>
+              <Text>Delivery Fee</Text>
+              <Text>${order.deliveryFee.toFixed(2)}</Text>
+            </View>
+            <View style={[styles.priceRow, styles.totalRow]}>
+              <Text style={styles.totalLabel}>Total Amount</Text>
+              <Text style={styles.totalAmount}>${total.toFixed(2)}</Text>
+            </View>
 
-            <Text style={styles.modalSectionTitle}>Products</Text>
+            <View style={styles.divider} />
+
+            <Text style={styles.sectionTitle}>Products Ordered</Text>
             {order.items.map((item, idx) => (
-              <View key={idx} style={{ marginTop: 8 }}>
-                <Text>Name: {item.title}</Text>
-                <Text>Quantity: {item.numberInCart}</Text>
-                <Text>Price: ${item.price}</Text>
-                <Text>
-                  Total: {(item.price * item.numberInCart).toFixed(2)}
+              <View key={idx} style={styles.productItem}>
+                <Text style={styles.productName}>{item.title}</Text>
+                <Text style={styles.productDetail}>
+                  Quantity: {item.numberInCart} × ${item.price.toFixed(2)}
+                </Text>
+                <Text style={styles.productTotal}>
+                  ${(item.price * item.numberInCart).toFixed(2)}
                 </Text>
               </View>
             ))}
@@ -204,69 +226,73 @@ function HistoryDetailModal({
   );
 }
 
+// Styles được cải thiện
 const styles = StyleSheet.create({
-  root: {
-    flex: 1,
-    padding: 16,
-    backgroundColor: "white",
-  },
+  root: { flex: 1, backgroundColor: "#f8f9fa" },
   header: {
     flexDirection: "row",
     alignItems: "center",
-    marginBottom: 12,
+    justifyContent: "space-between",
+    paddingVertical: 16,
+    paddingHorizontal: 8,
+    backgroundColor: "#fff",
+    borderBottomWidth: 1,
+    borderColor: "#eee",
   },
-  headerTitle: {
-    flex: 1,
-    textAlign: "center",
-    fontWeight: "bold",
-    fontSize: 18,
-  },
-  center: { flex: 1, alignItems: "center", justifyContent: "center" },
+  headerTitle: { fontSize: 20, fontWeight: "bold", color: "#333" },
+  center: { flex: 1, justifyContent: "center", alignItems: "center" },
+  emptyText: { fontSize: 16, color: "#888" },
+
   card: {
-    borderRadius: 12,
-    padding: 12,
-    marginVertical: 6,
-    backgroundColor: "white",
-    elevation: 3,
+    marginHorizontal: 16,
+    marginVertical: 8,
+    backgroundColor: "#fff",
+    borderRadius: 16,
+    overflow: "hidden",
+    elevation: 4,
     shadowColor: "#000",
+    shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.1,
-    shadowRadius: 4,
+    shadowRadius: 8,
   },
-  cardRow: {
-    flexDirection: "row",
-    alignItems: "center",
-  },
+  cardRow: { flexDirection: "row" },
   cardImage: {
-    width: 120,
-    height: 120,
-    borderRadius: 30,
-    borderWidth: 2,
-    borderColor: "gray",
+    width: 130,
+    height: 130,
+    backgroundColor: "#f0f0f0",
   },
-  cardTitle: { fontWeight: "700", fontSize: 15 },
-  cardText: { fontSize: 13, marginTop: 2 },
+  placeholderImage: { backgroundColor: "#ddd" },
+  cardInfo: { flex: 1, padding: 16, justifyContent: "center" },
+  cardTitle: { fontSize: 16, fontWeight: "bold", color: "#333" },
+  cardDate: { fontSize: 13, color: "#666", marginTop: 4 },
+  cardStatus: { fontSize: 14, color: "#ff6b6b", fontWeight: "600", marginTop: 6 },
+  cardTotal: { fontSize: 16, fontWeight: "bold", color: "#333", marginTop: 8 },
+
   modalOverlay: {
     flex: 1,
-    backgroundColor: "#00000099",
+    backgroundColor: "rgba(0,0,0,0.7)",
     justifyContent: "center",
     alignItems: "center",
   },
   modalBox: {
-    width: "90%",
-    backgroundColor: "white",
-    borderRadius: 12,
-    padding: 16,
+    width: "92%",
+    maxHeight: "90%",
+    backgroundColor: "#fff",
+    borderRadius: 20,
+    padding: 20,
+    elevation: 10,
   },
-  modalHeader: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    marginBottom: 12,
-  },
-  modalTitle: { fontSize: 18, fontWeight: "700" },
-  modalSectionTitle: {
-    fontWeight: "bold",
-    fontSize: 16,
-    marginBottom: 4,
-  },
+  modalHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 16 },
+  modalTitle: { fontSize: 20, fontWeight: "bold" },
+  sectionTitle: { fontSize: 17, fontWeight: "bold", marginVertical: 12, color: "#333" },
+  infoText: { fontSize: 15, color: "#444", marginBottom: 6 },
+  priceRow: { flexDirection: "row", justifyContent: "space-between", paddingVertical: 4 },
+  totalRow: { borderTopWidth: 1, borderColor: "#eee", marginTop: 8, paddingTop: 8 },
+  totalLabel: { fontSize: 17, fontWeight: "bold" },
+  totalAmount: { fontSize: 18, fontWeight: "bold", color: "#ff6b6b" },
+  divider: { height: 1, backgroundColor: "#eee", marginVertical: 16 },
+  productItem: { marginBottom: 12, paddingBottom: 12, borderBottomWidth: 1, borderColor: "#f0f0f0" },
+  productName: { fontSize: 16, fontWeight: "600", color: "#333" },
+  productDetail: { fontSize: 14, color: "#666", marginTop: 2 },
+  productTotal: { fontSize: 15, fontWeight: "bold", color: "#333", marginTop: 4 },
 });
